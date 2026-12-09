@@ -10,7 +10,7 @@ import { WebSocketServer } from "ws";
 import selfsigned from "selfsigned";
 import { checkPin, hashPin, openDb, TABLES, tokenSigner } from "./db.mjs";
 import { docsHtml, openapi } from "./openapi.mjs";
-import { describeVehicle, detectSpots, visionEnabled } from "./vision.mjs";
+import { describeVehicle, detectSpots, visionEnabled, visionProvider } from "./vision.mjs";
 
 /**
  * Serveur de l'Atelier Stationnement : synchronisation hors-ligne / temps réel, API REST, jonction par QR code,
@@ -127,6 +127,7 @@ app.get("/api/health", (req, res) => {
     time: new Date().toISOString(),
     auth: AUTH,
     vision: visionEnabled(),
+    vision_provider: visionProvider(),
     lib: !!lib,
     seq: db.maxSeq(),
     lanUrls: [...(process.env.HTTPS !== "off" ? ips.map((ip) => `https://${ip}:${HTTPS_PORT}`) : []), ...ips.map((ip) => `http://${ip}:${PORT}`)],

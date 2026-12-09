@@ -55,21 +55,39 @@ Le serveur contrôle chaque lecture et chaque écriture, enregistrement par enre
 
 ## Reconnaissance visuelle (optionnelle)
 
-Deux fonctions font appel à Claude (modèle `claude-opus-5-5`) côté serveur :
+Deux fonctions font appel à un modèle d'IA côté serveur, Gemini (Google) ou Claude (Anthropic) :
 
 - la description d'un véhicule (catégorie, couleur, modèle approché) à partir d'une vignette réduite et floutée par le téléphone ;
 - la détection de places sur l'orthophoto IGN dans l'inventaire.
 
-Les images ne sont jamais écrites sur disque ni journalisées. Le serveur ne renvoie que du JSON.
+Les images ne sont jamais écrites sur disque ni journalisées. Le serveur ne renvoie que du JSON. Sans service configuré, l'application fonctionne normalement et ces boutons sont désactivés. La carte « Serveur de synchronisation » de l'accueil indique le service actif.
 
-Pour activer ces fonctions, connectez-vous à la Claude Console :
+### Avec Gemini (Google AI Studio)
+
+Créez une clé d'API sur [Google AI Studio](https://aistudio.google.com/), puis :
+
+```bash
+GEMINI_API_KEY=<votre clé> npm start
+```
+
+Le modèle par défaut est `gemini-4-hydrogen` ; `GEMINI_MODEL` en choisit un autre. Les appels passent par l'Interactions API (`/v1beta/interactions`), avec `store: false` pour que Google ne conserve pas les échanges.
+
+L'offre gratuite convient aux essais. Les conditions de l'API Gemini imposent en revanche l'offre payante (facturation activée sur le projet Google) pour un outil mis à disposition d'utilisateurs de l'Espace économique européen, de Suisse ou du Royaume-Uni : c'est le cas d'un déploiement chez un client en France.
+
+### Avec Claude (Anthropic)
+
+Connectez-vous à la Claude Console avec l'outil en ligne de commande d'Anthropic, puis démarrez :
 
 ```bash
 ant auth login
 VISION=on npm start
 ```
 
-Vous pouvez aussi définir la variable `ANTHROPIC_API_KEY` : la fonction s'active alors sans `VISION=on`. Les appels utilisent le repli côté serveur (`server-side-fallback-2026-07-01`) : si le modèle est indisponible, l'API bascule sur un modèle de secours. Sans identifiants, l'application fonctionne normalement et ces boutons sont désactivés.
+Attention : sous Linux, `dnf install ant` ou `apt install ant` installent Apache Ant, un outil Java sans rapport. L'outil d'Anthropic se télécharge sur [github.com/anthropics/anthropic-cli](https://github.com/anthropics/anthropic-cli/releases).
+
+Vous pouvez aussi définir la variable `ANTHROPIC_API_KEY` : la fonction s'active alors sans `VISION=on`. Les appels utilisent le modèle `claude-opus-5-5` et le repli côté serveur (`server-side-fallback-2026-07-01`) : si le modèle est indisponible, l'API bascule sur un modèle de secours.
+
+Si une clé Gemini et des identifiants Anthropic sont tous deux présents, Gemini est utilisé.
 
 ## Hors ligne
 
@@ -89,7 +107,7 @@ Documentation OpenAPI : `/api/docs`. Principales routes en lecture :
 ## RGPD
 
 - Aucune plaque complète n'est conservée. Les modes d'identification sont : visuel seul, fragment tronqué (règle au choix) ou mixte. Une plaque complète saisie par erreur est tronquée avant enregistrement.
-- Aucune image n'est stockée.
+- Aucune image n'est stockée. Si la reconnaissance visuelle est activée, une vignette réduite et pixellisée sur la plaque est envoyée au service choisi (Google ou Anthropic), sans être conservée par le serveur.
 - Les élus reçoivent des observations sans fragment de plaque.
 - L'export open data est anonymisé : coordonnées arrondies, sans identifiant d'appareil ni de personne.
 - La fiche de conformité est générée avec chaque export. Elle indique la durée de conservation, le contact et l'empreinte SHA-256 du jeu de données.
@@ -104,8 +122,10 @@ Documentation OpenAPI : `/api/docs`. Principales routes en lecture :
 | `DATA_DIR` | `data/` | Base SQLite et certificats |
 | `AUTH` | `off` | `on` pour exiger des comptes |
 | `ADMIN_PIN` | aléatoire | Code PIN du premier compte `admin` |
-| `VISION` | — | `on` pour activer la reconnaissance avec `ant auth login`, `off` pour la couper |
-| `ANTHROPIC_API_KEY` | — | Clé API, alternative à `ant auth login` |
+| `GEMINI_API_KEY` | — | Clé Google AI Studio : active la reconnaissance visuelle par Gemini |
+| `GEMINI_MODEL` | `gemini-4-hydrogen` | Modèle Gemini utilisé |
+| `VISION` | — | `on` pour activer la reconnaissance par Claude avec `ant auth login`, `off` pour couper toute reconnaissance |
+| `ANTHROPIC_API_KEY` | — | Clé API Anthropic, alternative à `ant auth login` |
 
 ## Développement
 

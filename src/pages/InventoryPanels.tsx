@@ -461,7 +461,7 @@ export function SigPanel({ b, spots, troncons, editable, ops }: { b: CampaignBun
         <button className="primary" onClick={() => void detect()} disabled={!editable || !iaReady || busy === "ia"}>
           {busy === "ia" ? "Analyse de l'orthophoto…" : "Détecter les places sur la vue"}
         </button>
-        {!iaReady && <span className="tiny muted">{sync.server ? "Reconnaissance visuelle non configurée sur le serveur (identifiants Anthropic)." : "Serveur injoignable : la détection IA s'exécute côté serveur."}</span>}
+        {!iaReady && <span className="tiny muted">{sync.server ? "Reconnaissance visuelle non configurée sur le serveur (clé Gemini ou identifiants Anthropic)." : "Serveur injoignable : la détection IA s'exécute côté serveur."}</span>}
         {iaReport && <div className="notice tiny">{iaReport}</div>}
         {iaSpots.length > 0 && (
           <div className="row" style={{ gap: 4 }}>

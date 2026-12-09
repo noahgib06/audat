@@ -178,7 +178,8 @@ export default function Home() {
                     </li>
                   ))}
                 </ul>
-                <p className="tiny">Authentification : {sync.auth ? "activée" : "mode atelier (sans compte)"} · Reconnaissance visuelle : {sync.vision ? "disponible" : "non configurée"}</p>
+                <p className="tiny">Authentification : {sync.auth ? "activée" : "mode atelier (sans compte)"} · Reconnaissance visuelle :{" "}
+                  {sync.vision ? `disponible${sync.visionProvider ? ` (${sync.visionProvider === "gemini" ? "Gemini, Google" : "Claude, Anthropic"})` : ""}` : "non configurée"}</p>
               </>
             ) : (
               <p className="tiny">

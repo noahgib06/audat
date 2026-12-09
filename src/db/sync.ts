@@ -19,9 +19,10 @@ export interface SyncState {
   lanUrls: string[];
   auth: boolean;
   vision: boolean;
+  visionProvider: "gemini" | "claude" | null; // service de reconnaissance visuelle du serveur
 }
 
-let state: SyncState = { online: navigator.onLine, server: false, pending: 0, lastSync: null, error: null, lanUrls: [], auth: false, vision: false };
+let state: SyncState = { online: navigator.onLine, server: false, pending: 0, lastSync: null, error: null, lanUrls: [], auth: false, vision: false, visionProvider: null };
 const subs = new Set<(s: SyncState) => void>();
 const set = (p: Partial<SyncState>) => {
   state = { ...state, ...p };
@@ -76,7 +77,7 @@ async function fetchJson(path: string, init: RequestInit = {}, timeoutMs = 8000)
 export async function checkServer(): Promise<boolean> {
   try {
     const h = await fetchJson("/api/health", {}, 3000);
-    set({ server: true, lanUrls: h.lanUrls ?? [], auth: !!h.auth, vision: !!h.vision, error: null });
+    set({ server: true, lanUrls: h.lanUrls ?? [], auth: !!h.auth, vision: !!h.vision, visionProvider: h.vision_provider ?? null, error: null });
     return true;
   } catch {
     set({ server: false });
