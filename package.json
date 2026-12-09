@@ -1,0 +1,51 @@
+{
+  "name": "atelier-stationnement",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Plateforme d'enquête occupation-rotation du stationnement (méthode CERTU) — inventaire, circuits, relevé mobile hors-ligne, grille de rotation, exports et démo jury.",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build:lib && concurrently -k -n api,web -c blue,green \"node --disable-warning=ExperimentalWarning --watch server/index.mjs\" \"vite\"",
+    "build:lib": "vite build --ssr src/server-entry.ts --outDir server/gen --emptyOutDir",
+    "build": "tsc --noEmit && vite build && npm run build:lib",
+    "start": "node --disable-warning=ExperimentalWarning server/index.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0",
+    "express": "^5.3.0",
+    "geotiff": "^3.0.5",
+    "jszip": "^3.10.2",
+    "leaflet": "^1.9.4",
+    "proj4": "^2.23.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "selfsigned": "^5.5.0",
+    "shpjs": "^6.2.0",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/leaflet": "^1.9.23",
+    "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "fake-indexeddb": "^6.2.9",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

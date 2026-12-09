@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Atelier Stationnement">
+  <rect width="512" height="512" rx="112" fill="#0f3d3a"/>
+  <g fill="none" stroke="#ffffff" stroke-width="22" stroke-linecap="round">
+    <path d="M96 392 H416"/>
+    <path d="M136 392 L196 172"/>
+    <path d="M236 392 L296 172"/>
+    <path d="M336 392 L396 172"/>
+  </g>
+  <rect x="232" y="218" width="70" height="118" rx="18" transform="rotate(15 267 277)" fill="#0aac23"/>
+  <circle cx="256" cy="112" r="26" fill="#fbb315"/>
+</svg>
