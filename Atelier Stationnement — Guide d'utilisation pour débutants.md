@@ -200,7 +200,7 @@ Ces réglages se donnent devant `npm start`, comme `AUTH=on`.
 | `ANTHROPIC_API_KEY` | aucune | Clé d'API Anthropic, autre moyen d'activer la reconnaissance visuelle |
 | `GEMINI_API_KEY` | aucune | Clé Google AI Studio : active la reconnaissance visuelle par Gemini, prioritaire sur Claude |
 | `GEMINI_MODEL` | `gemini-4-hydrogen` | Modèle Gemini utilisé |
-| `GEMINI_FALLBACK_MODELS` | `gemini-flash-lite-latest` | Modèles de secours, séparés par des virgules, essayés quand le modèle Gemini est saturé ou indisponible ; vide pour n'en garder aucun |
+| `GEMINI_FALLBACK_MODELS` | `gemini-flash-lite-latest,gemini-3.5-flash` | Modèles de secours, séparés par des virgules, essayés quand le modèle Gemini est saturé ou indisponible ; vide pour n'en garder aucun |
 
 ### La reconnaissance visuelle (optionnelle)
 
@@ -208,7 +208,7 @@ Deux fonctions s'appuient sur un modèle d'IA appelé par le serveur : Gemini, d
 
 Pour les activer, choisissez l'un des deux services :
 
-- **Gemini (Google)** : créez une clé d'API sur Google AI Studio, puis démarrez avec `GEMINI_API_KEY=<votre clé> npm start`. Le modèle par défaut est `gemini-4-hydrogen` ; la variable `GEMINI_MODEL` en choisit un autre. Si ce modèle est saturé chez Google, sans quota ou trop lent, le serveur passe de lui-même au modèle de secours `gemini-flash-lite-latest`, dans le même délai. La variable `GEMINI_FALLBACK_MODELS` en choisit d'autres, séparés par des virgules ; vide, elle supprime le secours.
+- **Gemini (Google)** : créez une clé d'API sur Google AI Studio, puis démarrez avec `GEMINI_API_KEY=<votre clé> npm start`. Le modèle par défaut est `gemini-4-hydrogen` ; la variable `GEMINI_MODEL` en choisit un autre. Si ce modèle est saturé chez Google, à court de quota ou trop lent, le serveur essaie de lui-même les modèles de secours `gemini-flash-lite-latest` (rapide), puis `gemini-3.5-flash` (plus lent, mais plus disponible), et réessaie après de courtes pauses. Une photo attend ainsi 20 secondes au plus, une détection de places 2 minutes. La variable `GEMINI_FALLBACK_MODELS` choisit d'autres modèles de secours, séparés par des virgules ; vide, elle les supprime.
 - **Claude (Anthropic)** : connectez le serveur à la Claude Console avec `ant auth login`, puis démarrez avec `VISION=on npm start`. Une clé `ANTHROPIC_API_KEY` fonctionne aussi, et convient mieux à un serveur : `ant auth login` est prévu pour un poste de développement.
 
 Si les deux services sont configurés, Gemini est utilisé. La carte **Serveur de synchronisation** de l'accueil indique le service actif, par exemple « disponible (Gemini, Google) ». Sans ces réglages, les boutons concernés sont grisés et tout le reste fonctionne.
@@ -216,7 +216,7 @@ Si les deux services sont configurés, Gemini est utilisé. La carte **Serveur d
 Avant la mise en service, vérifiez quatre points :
 
 - **Le coût** : chaque service facture l'usage au compte dont la clé est utilisée. L'entreprise doit donc créer son propre compte.
-- **L'offre gratuite de Gemini** : elle convient aux essais. Pour un outil mis à disposition d'utilisateurs de l'Espace économique européen (dont la France), de Suisse ou du Royaume-Uni, les conditions de Google imposent l'offre payante. Activez donc la facturation sur le projet Google.
+- **L'offre gratuite de Gemini** : elle convient aux essais, mais ses quotas sont bas : 20 requêtes par jour pour `gemini-4-hydrogen`. Pour un outil mis à disposition d'utilisateurs de l'Espace économique européen (dont la France), de Suisse ou du Royaume-Uni, les conditions de Google imposent l'offre payante. Activez donc la facturation sur le projet Google.
 - **Les données** : pour les utilisateurs européens, les conditions de Google excluent l'usage des images et des réponses pour améliorer ses produits, même en offre gratuite. Le serveur demande en plus à Google de ne pas garder les échanges. Avec Claude, demandez à Anthropic la non-conservation des données (ZDR).
 - **L'outil `ant` sous Linux** : `dnf install ant` et `apt install ant` installent Apache Ant, un outil Java sans rapport. L'outil d'Anthropic se télécharge sur la page GitHub `anthropics/anthropic-cli`.
 
@@ -1393,7 +1393,7 @@ La plupart des difficultés viennent du réseau, des droits ou d'un réglage oub
 | La recherche de commune échoue | Pas d'accès à Internet | Créez la campagne sans commune, puis saisissez le code INSEE sur l'écran **Campagne**. |
 | **Détecter les places sur la vue** et la suggestion de modèle sont grisées | La reconnaissance visuelle n'est pas configurée sur le serveur | Le service informatique l'active (voir « Installer et démarrer »). Tout le reste fonctionne sans elle. |
 | « Clé Gemini (GEMINI\_API\_KEY) invalide ou refusée », ou « Quota de reconnaissance atteint » | La clé Gemini est fausse, ou le quota de l'offre gratuite est épuisé | Vérifiez la clé dans Google AI Studio. Pour le quota, réessayez plus tard ou activez la facturation sur le projet Google. |
-| « Le modèle … est saturé chez Google, réessayez dans un instant » | Le modèle Gemini et son modèle de secours sont surchargés chez Google, souvent pour quelques minutes | Touchez **Analyser** une minute plus tard. Si cela dure, le service informatique redémarre le serveur avec `GEMINI_MODEL=gemini-flash-lite-latest`. |
+| « Gemini est saturé chez Google (modèles essayés : …), réessayez dans une minute » | Tous les modèles Gemini essayés sont restés surchargés chez Google, malgré plusieurs essais | Touchez **Analyser** une minute plus tard, ou relancez la détection des places. Il n'y a rien à régler : le serveur a déjà essayé chaque modèle plusieurs fois. |
 | Avertissement « Des observations existent pour des passages modifiés » | Vous modifiez les heures de passage après le terrain | Cliquez sur **Annuler** dans la carte **Passages**, sauf erreur avérée. |
 | Ratio « Part des résidents » non calculable | Les passages ne couvrent pas la journée | Il faut un premier passage avant 7 h 30 et un dernier après 19 h, ou un passage de nuit. |
 | Pas de ratio de densité | Le périmètre n'est pas dessiné | Dessinez-le dans la carte **Périmètre d'étude** de l'écran **Campagne**. |

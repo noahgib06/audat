@@ -70,7 +70,7 @@ Créez une clé d'API sur [Google AI Studio](https://aistudio.google.com/), puis
 GEMINI_API_KEY=<votre clé> npm start
 ```
 
-Le modèle par défaut est `gemini-4-hydrogen` ; `GEMINI_MODEL` en choisit un autre. Quand ce modèle est saturé chez Google (erreur 503 « high demand », fréquente sur les modèles récents de l'offre gratuite), sans quota, retiré ou trop lent, le serveur essaie dans le même délai les modèles de secours de `GEMINI_FALLBACK_MODELS` (par défaut `gemini-flash-lite-latest`) et le note dans son journal. Le modèle qui a répondu est renvoyé dans `modele_ia`. Les appels passent par l'Interactions API (`/v1beta/interactions`), avec `store: false` pour que Google ne conserve pas les échanges.
+Le modèle par défaut est `gemini-4-hydrogen` ; `GEMINI_MODEL` en choisit un autre. Quand ce modèle est saturé chez Google (erreur 503 « high demand », fréquente sur l'offre gratuite), à court de quota (20 requêtes par jour pour `gemini-4-hydrogen` en offre gratuite), retiré ou trop lent, le serveur essaie à tour de rôle les modèles de secours de `GEMINI_FALLBACK_MODELS` : par défaut `gemini-flash-lite-latest` (environ 1 s par photo, saturé par moments), puis `gemini-3.5-flash` (10 à 30 s, mais plus disponible). Il réessaie après une pause qui s'allonge (0,8 s, 1,6 s, 3,2 s, 5 s au plus), dans la limite de 5 appels pour une photo (20 s) et de 8 pour une détection de places (120 s). Un modèle saturé deux fois de suite passe après les autres pendant une minute, un modèle sans quota pendant dix minutes. Chaque échec est noté dans le journal du serveur, et le modèle qui a répondu est renvoyé dans `modele_ia`. Les appels passent par l'Interactions API (`/v1beta/interactions`), avec `store: false` pour que Google ne conserve pas les échanges.
 
 L'offre gratuite convient aux essais. Les conditions de l'API Gemini imposent en revanche l'offre payante (facturation activée sur le projet Google) pour un outil mis à disposition d'utilisateurs de l'Espace économique européen, de Suisse ou du Royaume-Uni : c'est le cas d'un déploiement chez un client en France.
 
@@ -124,7 +124,7 @@ Documentation OpenAPI : `/api/docs`. Principales routes en lecture :
 | `ADMIN_PIN` | aléatoire | Code PIN du premier compte `admin` |
 | `GEMINI_API_KEY` | — | Clé Google AI Studio : active la reconnaissance visuelle par Gemini |
 | `GEMINI_MODEL` | `gemini-4-hydrogen` | Modèle Gemini utilisé |
-| `GEMINI_FALLBACK_MODELS` | `gemini-flash-lite-latest` | Modèles de secours, séparés par des virgules, essayés si le premier est saturé ou indisponible ; vide pour n'en garder aucun |
+| `GEMINI_FALLBACK_MODELS` | `gemini-flash-lite-latest,gemini-3.5-flash` | Modèles de secours, séparés par des virgules, essayés si le premier est saturé ou indisponible ; vide pour n'en garder aucun |
 | `VISION` | — | `on` pour activer la reconnaissance par Claude avec `ant auth login`, `off` pour couper toute reconnaissance |
 | `ANTHROPIC_API_KEY` | — | Clé API Anthropic, alternative à `ant auth login` |
 

@@ -229,12 +229,15 @@ const geminiModel = () => process.env.GEMINI_MODEL || "gemini-4-hydrogen";
 const GEMINI_BLOCKS = new Set(["safety", "recitation", "spii", "prohibited_content", "blocklist", "image_safety"]);
 
 /**
- * Modèles de secours (GEMINI_FALLBACK_MODELS, séparés par des virgules ; vide pour n'en garder aucun), essayés dans
- * l'ordre quand le précédent est saturé, sans quota, retiré, payant ou trop lent. Par défaut gemini-flash-lite-latest,
- * le plus léger et le plus disponible de l'offre gratuite (vérifié le 2026-12-10, quand gemini-4-hydrogen renvoyait 503).
+ * Modèles de secours (GEMINI_FALLBACK_MODELS, séparés par des virgules ; vide pour n'en garder aucun), essayés à tour
+ * de rôle avec le modèle configuré quand il est saturé, sans quota, retiré, payant ou trop lent. Par défaut, relevé du
+ * 2026-12-10 en offre gratuite (gemini-4-hydrogen saturé puis à court de quota) : gemini-flash-lite-latest, rapide
+ * (environ 1 s pour une photo) mais saturé par moments, puis gemini-3.5-flash, plus lent (10 à 30 s) mais qui a répondu
+ * à chaque essai. Gemma 4 a été écarté : saturé aussi, et il refuse le réglage thinking_level.
  */
+const DEFAULT_FALLBACKS = "gemini-flash-lite-latest,gemini-3.5-flash";
 const geminiModels = () => {
-  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-flash-lite-latest")
+  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? DEFAULT_FALLBACKS)
     .split(",")
     .map((m) => m.trim())
     .filter(Boolean);
@@ -242,38 +245,82 @@ const geminiModels = () => {
 };
 
 class GeminiFailure extends Error {
-  /** `fallback` : l'échec tient au modèle (saturé, quota, retiré, lent), un autre modèle peut réussir. */
-  constructor(status, message, fallback = false) {
+  /**
+   * `kind` dit si l'échec tient au modèle, et donc si un autre essai peut réussir : « saturated » (503 « high demand »)
+   * et « transient » (autre erreur 5xx, délai dépassé) se réessaient ; « unusable » (payant, retiré, sans quota) passe
+   * au modèle suivant sans revenir sur celui-ci ; null (clé refusée, requête invalide, contenu bloqué) arrête tout.
+   */
+  constructor(status, message, kind = null) {
     super(message);
     this.status = status;
-    this.fallback = fallback;
+    this.kind = kind;
   }
+}
+
+/** Pause avant de revenir sur un modèle déjà essayé pendant la même requête : 0,8 s, puis le double à chaque fois, 5 s au plus. */
+const RETRY_PAUSE_MS = 800;
+const MAX_PAUSE_MS = 5000;
+/**
+ * Un modèle en échec passe après les autres, pour toutes les requêtes : dix minutes s'il est payant, retiré ou à court
+ * de quota (le quota gratuit de gemini-4-hydrogen est de 20 requêtes par jour) ; une minute s'il a été saturé deux fois
+ * de suite. Un 503 isolé ne suffit pas : Google en renvoie au hasard sur un modèle disponible, et écarter pour si peu
+ * gemini-flash-lite-latest (1 s par photo) enverrait les photos suivantes sur gemini-3.5-flash (10 à 30 s).
+ */
+const REST_MS = { saturated: 60_000, unusable: 600_000 };
+const restingUntil = new Map();
+/** Nombre de 503 d'affilée par modèle, toutes requêtes confondues ; remis à zéro dès qu'il répond. */
+const saturatedStreak = new Map();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Oublie les modèles mis de côté (pour les tests). */
+export function resetGeminiState() {
+  restingUntil.clear();
+  saturatedStreak.clear();
 }
 
 /**
  * Un échange non diffusé avec Gemini : une image JPEG, une consigne, une sortie JSON imposée par `schema`.
- * Essaie le modèle configuré puis les modèles de secours, dans le délai total `timeoutMs`.
- * Renvoie l'objet JSON produit et le modèle qui a répondu ; lève GeminiFailure (statut HTTP et message pour l'interface),
- * celle du modèle configuré si aucun modèle n'a pu répondre.
+ * Essaie le modèle configuré et les modèles de secours, à tour de rôle, dans le délai total `timeoutMs`.
+ * Renvoie l'objet JSON produit et le modèle qui a répondu ; lève GeminiFailure (statut HTTP et message pour l'interface).
  */
-async function askGemini({ timeoutMs, ...request }) {
+async function askGemini({ timeoutMs, maxAttempts, ...request }) {
+  const start = Date.now();
+  const deadline = start + timeoutMs;
   const models = geminiModels();
-  const deadline = Date.now() + timeoutMs;
-  let first = null;
-  for (const [i, model] of models.entries()) {
+  const resting = (m) => (restingUntil.get(m) ?? 0) > start;
+  const queue = [...models.filter((m) => !resting(m)), ...models.filter(resting)];
+  const tries = new Map();
+  const failures = [];
+  while (queue.length && failures.length < maxAttempts) {
+    const model = queue.shift();
+    const n = tries.get(model) ?? 0;
+    if (n > 0) await sleep(Math.max(0, Math.min(RETRY_PAUSE_MS * 2 ** (n - 1), MAX_PAUSE_MS, deadline - Date.now() - 1000)));
     const left = deadline - Date.now();
     if (left < 1000) break;
-    const last = i === models.length - 1;
+    tries.set(model, n + 1);
+    const more = queue.length > 0 && failures.length + 1 < maxAttempts;
     try {
-      // tant qu'il reste un modèle de secours, on lui garde 40 % du temps restant
-      return await askGeminiModel(model, last ? left : Math.round(left * 0.6), request);
+      // tant qu'un autre essai reste possible, on lui garde 40 % du temps restant
+      const answer = await askGeminiModel(model, more ? Math.round(left * 0.6) : left, request);
+      saturatedStreak.delete(model);
+      restingUntil.delete(model);
+      return answer;
     } catch (error) {
-      if (!(error instanceof GeminiFailure) || !error.fallback) throw error;
-      first ??= error;
-      if (!last) console.warn(`[vision] ${model} indisponible (${error.status}), essai de ${models[i + 1]}`);
+      if (!(error instanceof GeminiFailure) || !error.kind) throw error;
+      failures.push({ model, error });
+      const streak = error.kind === "saturated" ? (saturatedStreak.get(model) ?? 0) + 1 : 0;
+      if (error.kind === "saturated") saturatedStreak.set(model, streak);
+      if (error.kind === "unusable" || streak >= 2) restingUntil.set(model, Date.now() + REST_MS[error.kind]);
+      if (error.kind !== "unusable") queue.push(model);
+      const next = queue.length && failures.length < maxAttempts ? `, essai de ${queue[0]}` : "";
+      console.warn(`[vision] ${model} indisponible (${error.status} : ${error.message})${next}`);
     }
   }
-  throw first ?? new GeminiFailure(504, `Le service de ${request.label} n'a pas répondu à temps, réessayez.`);
+  if (failures.some((f) => f.error.kind === "saturated")) {
+    const tried = [...new Set(failures.map((f) => f.model))];
+    throw new GeminiFailure(503, `Gemini est saturé chez Google (${tried.length > 1 ? "modèles essayés" : "modèle essayé"} : ${tried.join(", ")}), réessayez dans une minute.`);
+  }
+  throw failures[0]?.error ?? new GeminiFailure(504, `Le service de ${request.label} n'a pas répondu à temps, réessayez.`);
 }
 
 async function askGeminiModel(model, timeoutMs, { imageBase64, text, schema, thinking, maxTokens, label, incomplete }) {
@@ -295,7 +342,7 @@ async function askGeminiModel(model, timeoutMs, { imageBase64, text, schema, thi
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
-    if (error?.name === "TimeoutError") throw new GeminiFailure(504, `Le service de ${label} n'a pas répondu à temps, réessayez.`, true);
+    if (error?.name === "TimeoutError") throw new GeminiFailure(504, `Le service de ${label} n'a pas répondu à temps, réessayez.`, "transient");
     throw new GeminiFailure(503, `Service de ${label} injoignable.`);
   }
   const data = await res.json().catch(() => null);
@@ -311,13 +358,13 @@ async function askGeminiModel(model, timeoutMs, { imageBase64, text, schema, thi
       throw new GeminiFailure(503, "Clé Gemini (GEMINI_API_KEY) invalide ou refusée.");
     }
     if (res.status === 403) throw new GeminiFailure(503, `Accès refusé par Google${message ? ` : ${message}` : "."}`);
-    if (res.status === 402) throw new GeminiFailure(503, `Le modèle ${model} demande l'offre payante : choisissez un modèle gratuit (GEMINI_MODEL) ou activez la facturation.`, true);
-    if (res.status === 404) throw new GeminiFailure(503, `Modèle Gemini introuvable : vérifiez GEMINI_MODEL (${model}).`, true);
-    if (res.status === 429) throw new GeminiFailure(429, `Quota de ${label} atteint, réessayez plus tard.`, true);
+    if (res.status === 402) throw new GeminiFailure(503, `Le modèle ${model} demande l'offre payante : choisissez un modèle gratuit (GEMINI_MODEL) ou activez la facturation.`, "unusable");
+    if (res.status === 404) throw new GeminiFailure(503, `Modèle Gemini introuvable : vérifiez GEMINI_MODEL (${model}).`, "unusable");
+    if (res.status === 429) throw new GeminiFailure(429, `Quota de ${label} atteint, réessayez plus tard.`, "unusable");
     if (res.status === 400) throw new GeminiFailure(400, `Requête refusée : ${message || code || "paramètres invalides"}`);
-    // 503 « service_unavailable » : le modèle est saturé chez Google (« high demand »), souvent pour quelques minutes
-    if (res.status === 503) throw new GeminiFailure(503, `Le modèle ${model} est saturé chez Google, réessayez dans un instant.`, true);
-    throw new GeminiFailure(502, `Erreur du service (${res.status}).`, res.status >= 500);
+    // 503 « service_unavailable » : le modèle est saturé chez Google (« high demand »), parfois pour une requête seulement
+    if (res.status === 503) throw new GeminiFailure(503, `Le modèle ${model} est saturé chez Google.`, "saturated");
+    throw new GeminiFailure(502, `Erreur du service (${res.status}).`, res.status >= 500 ? "transient" : null);
   }
   if (data?.status === "incomplete") throw new GeminiFailure(502, incomplete);
   if (data?.status !== "completed") {
@@ -344,7 +391,7 @@ const VEHICLE_JSON = {
     categorie: { type: "string", enum: CATEGORIES },
     couleur: { type: "string", enum: COULEURS },
     modele_approx: { type: "string" },
-    confiance: { type: "number", minimum: 0, maximum: 1 },
+    confiance: { type: "number" }, // sans bornes, comme SPOTS_JSON (voir plus bas) ; ramenée entre 0 et 1 par clamp01
   },
   required: ["vehicule_present", "categorie", "couleur", "modele_approx", "confiance"],
   additionalProperties: false,
@@ -360,6 +407,7 @@ async function describeVehicleGemini(imageBase64) {
       thinking: "low",
       maxTokens: 4096,
       timeoutMs: 20000,
+      maxAttempts: 5,
       label: "reconnaissance",
       incomplete: "Réponse incomplète, réessayez.",
     });
@@ -372,8 +420,14 @@ async function describeVehicleGemini(imageBase64) {
   }
 }
 
-/** Coordonnées normalisées de 0 à 1000, la convention de repérage de Gemini. */
-const NORM = { type: "number", minimum: 0, maximum: 1000 };
+/**
+ * Coordonnées normalisées de 0 à 1000, la convention de repérage de Gemini.
+ * Le schéma reste volontairement sans bornes (minimum, maximum, maxItems) : chaque borne multiplie les états de la
+ * contrainte que Google compile, et les modèles légers (dont gemini-flash-lite-latest, le modèle de secours) refusent
+ * alors la requête (« schema produces a constraint that has too many states », relevé le 2026-12-10). Les bornes sont
+ * appliquées après coup : places hors de l'image écartées, confiance ramenée entre 0 et 1, listes tronquées.
+ */
+const NORM = { type: "number" };
 const SEGMENT_JSON = { x1: NORM, y1: NORM, x2: NORM, y2: NORM };
 
 const SPOTS_JSON = {
@@ -381,17 +435,15 @@ const SPOTS_JSON = {
   properties: {
     places: {
       type: "array",
-      maxItems: 120,
       items: {
         type: "object",
-        properties: { ...SEGMENT_JSON, implantation: { type: "string", enum: IMPLANTATIONS }, confiance: { type: "number", minimum: 0, maximum: 1 } },
+        properties: { ...SEGMENT_JSON, implantation: { type: "string", enum: IMPLANTATIONS }, confiance: { type: "number" } },
         required: ["x1", "y1", "x2", "y2", "implantation", "confiance"],
         additionalProperties: false,
       },
     },
     masques: {
       type: "array",
-      maxItems: 60,
       items: {
         type: "object",
         properties: { ...SEGMENT_JSON, nature: { type: "string", enum: NATURES } },
@@ -444,6 +496,7 @@ async function detectSpotsGemini(imageBase64, w, h, mpp) {
       thinking: "medium",
       maxTokens: 32768,
       timeoutMs: 120000,
+      maxAttempts: 8,
       label: "détection",
       incomplete: "Réponse tronquée : zoomez sur une portion de rue plus courte.",
     });
