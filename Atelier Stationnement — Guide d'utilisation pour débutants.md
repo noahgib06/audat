@@ -196,14 +196,29 @@ Ces réglages se donnent devant `npm start`, comme `AUTH=on`.
 | `DATA_DIR` | `data/` | Dossier de la base et des certificats |
 | `AUTH` | `off` | `on` pour exiger des comptes |
 | `ADMIN_PIN` | au hasard | Code PIN du premier compte `admin` |
-| `VISION` | aucune | `on` pour activer la reconnaissance visuelle après `ant auth login`, `off` pour la couper |
+| `VISION` | aucune | `on` pour activer la reconnaissance visuelle par Claude après `ant auth login`, `off` pour la couper |
 | `ANTHROPIC_API_KEY` | aucune | Clé d'API Anthropic, autre moyen d'activer la reconnaissance visuelle |
+| `GEMINI_API_KEY` | aucune | Clé Google AI Studio : active la reconnaissance visuelle par Gemini, prioritaire sur Claude |
+| `GEMINI_MODEL` | `gemini-4-hydrogen` | Modèle Gemini utilisé |
+| `GEMINI_FALLBACK_MODELS` | `gemini-flash-lite-latest` | Modèles de secours, séparés par des virgules, essayés quand le modèle Gemini est saturé ou indisponible ; vide pour n'en garder aucun |
 
 ### La reconnaissance visuelle (optionnelle)
 
-Deux fonctions s'appuient sur Claude, le modèle d'IA d'Anthropic, appelé par le serveur. La première décrit un véhicule à partir d'une petite photo floutée par le téléphone. La seconde détecte les places sur la vue aérienne de l'IGN.
+Deux fonctions s'appuient sur un modèle d'IA appelé par le serveur : Gemini, de Google, ou Claude, d'Anthropic. La première décrit un véhicule à partir d'une petite photo floutée par le téléphone. La seconde détecte les places sur la vue aérienne de l'IGN.
 
-Pour les activer, connectez le serveur à la Claude Console avec `ant auth login`, puis démarrez avec `VISION=on npm start`. Une clé `ANTHROPIC_API_KEY` fonctionne aussi. Sans ces réglages, les boutons concernés sont grisés et tout le reste fonctionne.
+Pour les activer, choisissez l'un des deux services :
+
+- **Gemini (Google)** : créez une clé d'API sur Google AI Studio, puis démarrez avec `GEMINI_API_KEY=<votre clé> npm start`. Le modèle par défaut est `gemini-4-hydrogen` ; la variable `GEMINI_MODEL` en choisit un autre. Si ce modèle est saturé chez Google, sans quota ou trop lent, le serveur passe de lui-même au modèle de secours `gemini-flash-lite-latest`, dans le même délai. La variable `GEMINI_FALLBACK_MODELS` en choisit d'autres, séparés par des virgules ; vide, elle supprime le secours.
+- **Claude (Anthropic)** : connectez le serveur à la Claude Console avec `ant auth login`, puis démarrez avec `VISION=on npm start`. Une clé `ANTHROPIC_API_KEY` fonctionne aussi, et convient mieux à un serveur : `ant auth login` est prévu pour un poste de développement.
+
+Si les deux services sont configurés, Gemini est utilisé. La carte **Serveur de synchronisation** de l'accueil indique le service actif, par exemple « disponible (Gemini, Google) ». Sans ces réglages, les boutons concernés sont grisés et tout le reste fonctionne.
+
+Avant la mise en service, vérifiez quatre points :
+
+- **Le coût** : chaque service facture l'usage au compte dont la clé est utilisée. L'entreprise doit donc créer son propre compte.
+- **L'offre gratuite de Gemini** : elle convient aux essais. Pour un outil mis à disposition d'utilisateurs de l'Espace économique européen (dont la France), de Suisse ou du Royaume-Uni, les conditions de Google imposent l'offre payante. Activez donc la facturation sur le projet Google.
+- **Les données** : pour les utilisateurs européens, les conditions de Google excluent l'usage des images et des réponses pour améliorer ses produits, même en offre gratuite. Le serveur demande en plus à Google de ne pas garder les échanges. Avec Claude, demandez à Anthropic la non-conservation des données (ZDR).
+- **L'outil `ant` sous Linux** : `dnf install ant` et `apt install ant` installent Apache Ant, un outil Java sans rapport. L'outil d'Anthropic se télécharge sur la page GitHub `anthropics/anthropic-cli`.
 
 Les développeurs disposent aussi de `npm run dev` (rechargement automatique) et de `npm test` (tests automatiques).
 
@@ -1295,7 +1310,7 @@ Sur un poste ou un téléphone partagé, utilisez **Effacer les données de cet 
 
 Deux fonctions font intervenir un service extérieur. Signalez-les à votre délégué à la protection des données.
 
-- **La reconnaissance visuelle**, si elle est activée : le serveur envoie à l'API d'Anthropic une petite image du véhicule, réduite et pixellisée sur la zone de la plaque par le téléphone. Le serveur ne l'écrit jamais sur disque et ne la journalise pas.
+- **La reconnaissance visuelle**, si elle est activée : le serveur envoie au service choisi (Google pour Gemini, Anthropic pour Claude) une petite image du véhicule, réduite et pixellisée sur la zone de la plaque par le téléphone. Le serveur ne l'écrit jamais sur disque et ne la journalise pas.
 - **La dictée et la commande vocale** utilisent la reconnaissance vocale du navigateur. Selon le navigateur, elle peut passer par un service en ligne de son éditeur.
 
 ### La preuve de conformité
@@ -1377,6 +1392,8 @@ La plupart des difficultés viennent du réseau, des droits ou d'un réglage oub
 | « Campagne verrouillée : les données certifiées ne peuvent plus être modifiées » | La campagne a été certifiée | Seul l'administrateur peut la déverrouiller, dans **Contrôle qualité et verrouillage** (Supervision). |
 | La recherche de commune échoue | Pas d'accès à Internet | Créez la campagne sans commune, puis saisissez le code INSEE sur l'écran **Campagne**. |
 | **Détecter les places sur la vue** et la suggestion de modèle sont grisées | La reconnaissance visuelle n'est pas configurée sur le serveur | Le service informatique l'active (voir « Installer et démarrer »). Tout le reste fonctionne sans elle. |
+| « Clé Gemini (GEMINI\_API\_KEY) invalide ou refusée », ou « Quota de reconnaissance atteint » | La clé Gemini est fausse, ou le quota de l'offre gratuite est épuisé | Vérifiez la clé dans Google AI Studio. Pour le quota, réessayez plus tard ou activez la facturation sur le projet Google. |
+| « Le modèle … est saturé chez Google, réessayez dans un instant » | Le modèle Gemini et son modèle de secours sont surchargés chez Google, souvent pour quelques minutes | Touchez **Analyser** une minute plus tard. Si cela dure, le service informatique redémarre le serveur avec `GEMINI_MODEL=gemini-flash-lite-latest`. |
 | Avertissement « Des observations existent pour des passages modifiés » | Vous modifiez les heures de passage après le terrain | Cliquez sur **Annuler** dans la carte **Passages**, sauf erreur avérée. |
 | Ratio « Part des résidents » non calculable | Les passages ne couvrent pas la journée | Il faut un premier passage avant 7 h 30 et un dernier après 19 h, ou un passage de nuit. |
 | Pas de ratio de densité | Le périmètre n'est pas dessiné | Dessinez-le dans la carte **Périmètre d'étude** de l'écran **Campagne**. |

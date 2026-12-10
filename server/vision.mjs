@@ -8,7 +8,7 @@ import { z } from "zod";
  *   plaques et visages y sont illisibles par construction.
  * - Elle n'est jamais écrite sur disque ni journalisée ; seul le JSON (catégorie, couleur, modèle approché) est renvoyé.
  * - Service choisi au démarrage : Gemini si GEMINI_API_KEY est définie (modèle GEMINI_MODEL, gemini-4-hydrogen par
- *   défaut), sinon Claude si des identifiants Anthropic sont disponibles (ANTHROPIC_API_KEY, ou `ant auth login` puis
+ *   défaut, puis les modèles de secours GEMINI_FALLBACK_MODELS s'il est saturé ou indisponible), sinon Claude si des identifiants Anthropic sont disponibles (ANTHROPIC_API_KEY, ou `ant auth login` puis
  *   VISION=on). VISION=off coupe la reconnaissance, quel que soit le service.
  * - Gemini : l'offre gratuite de Google AI Studio convient aux essais. Les conditions de Google imposent l'offre payante
  *   pour un outil mis à disposition d'utilisateurs de l'Espace économique européen, de Suisse ou du Royaume-Uni.
@@ -228,25 +228,62 @@ const geminiModel = () => process.env.GEMINI_MODEL || "gemini-4-hydrogen";
 /** Codes par lesquels Gemini signale un contenu bloqué. */
 const GEMINI_BLOCKS = new Set(["safety", "recitation", "spii", "prohibited_content", "blocklist", "image_safety"]);
 
+/**
+ * Modèles de secours (GEMINI_FALLBACK_MODELS, séparés par des virgules ; vide pour n'en garder aucun), essayés dans
+ * l'ordre quand le précédent est saturé, sans quota, retiré, payant ou trop lent. Par défaut gemini-flash-lite-latest,
+ * le plus léger et le plus disponible de l'offre gratuite (vérifié le 2026-12-10, quand gemini-4-hydrogen renvoyait 503).
+ */
+const geminiModels = () => {
+  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-flash-lite-latest")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  return [...new Set([geminiModel(), ...fallbacks])];
+};
+
 class GeminiFailure extends Error {
-  constructor(status, message) {
+  /** `fallback` : l'échec tient au modèle (saturé, quota, retiré, lent), un autre modèle peut réussir. */
+  constructor(status, message, fallback = false) {
     super(message);
     this.status = status;
+    this.fallback = fallback;
   }
 }
 
 /**
  * Un échange non diffusé avec Gemini : une image JPEG, une consigne, une sortie JSON imposée par `schema`.
- * Renvoie l'objet JSON produit et le modèle qui a répondu ; lève GeminiFailure (statut HTTP et message pour l'interface).
+ * Essaie le modèle configuré puis les modèles de secours, dans le délai total `timeoutMs`.
+ * Renvoie l'objet JSON produit et le modèle qui a répondu ; lève GeminiFailure (statut HTTP et message pour l'interface),
+ * celle du modèle configuré si aucun modèle n'a pu répondre.
  */
-async function askGemini({ imageBase64, text, schema, thinking, maxTokens, timeoutMs, label, incomplete }) {
+async function askGemini({ timeoutMs, ...request }) {
+  const models = geminiModels();
+  const deadline = Date.now() + timeoutMs;
+  let first = null;
+  for (const [i, model] of models.entries()) {
+    const left = deadline - Date.now();
+    if (left < 1000) break;
+    const last = i === models.length - 1;
+    try {
+      // tant qu'il reste un modèle de secours, on lui garde 40 % du temps restant
+      return await askGeminiModel(model, last ? left : Math.round(left * 0.6), request);
+    } catch (error) {
+      if (!(error instanceof GeminiFailure) || !error.fallback) throw error;
+      first ??= error;
+      if (!last) console.warn(`[vision] ${model} indisponible (${error.status}), essai de ${models[i + 1]}`);
+    }
+  }
+  throw first ?? new GeminiFailure(504, `Le service de ${request.label} n'a pas répondu à temps, réessayez.`);
+}
+
+async function askGeminiModel(model, timeoutMs, { imageBase64, text, schema, thinking, maxTokens, label, incomplete }) {
   let res;
   try {
     res = await fetch(GEMINI_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY, "Api-Revision": GEMINI_REVISION },
       body: JSON.stringify({
-        model: geminiModel(),
+        model,
         input: [
           { type: "image", data: imageBase64, mime_type: "image/jpeg" },
           { type: "text", text },
@@ -258,7 +295,7 @@ async function askGemini({ imageBase64, text, schema, thinking, maxTokens, timeo
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
-    if (error?.name === "TimeoutError") throw new GeminiFailure(504, `Le service de ${label} n'a pas répondu à temps, réessayez.`);
+    if (error?.name === "TimeoutError") throw new GeminiFailure(504, `Le service de ${label} n'a pas répondu à temps, réessayez.`, true);
     throw new GeminiFailure(503, `Service de ${label} injoignable.`);
   }
   const data = await res.json().catch(() => null);
@@ -274,11 +311,13 @@ async function askGemini({ imageBase64, text, schema, thinking, maxTokens, timeo
       throw new GeminiFailure(503, "Clé Gemini (GEMINI_API_KEY) invalide ou refusée.");
     }
     if (res.status === 403) throw new GeminiFailure(503, `Accès refusé par Google${message ? ` : ${message}` : "."}`);
-    if (res.status === 402) throw new GeminiFailure(503, `Le modèle ${geminiModel()} demande l'offre payante : choisissez un modèle gratuit (GEMINI_MODEL) ou activez la facturation.`);
-    if (res.status === 404) throw new GeminiFailure(503, `Modèle Gemini introuvable : vérifiez GEMINI_MODEL (${geminiModel()}).`);
-    if (res.status === 429) throw new GeminiFailure(429, `Quota de ${label} atteint, réessayez plus tard.`);
+    if (res.status === 402) throw new GeminiFailure(503, `Le modèle ${model} demande l'offre payante : choisissez un modèle gratuit (GEMINI_MODEL) ou activez la facturation.`, true);
+    if (res.status === 404) throw new GeminiFailure(503, `Modèle Gemini introuvable : vérifiez GEMINI_MODEL (${model}).`, true);
+    if (res.status === 429) throw new GeminiFailure(429, `Quota de ${label} atteint, réessayez plus tard.`, true);
     if (res.status === 400) throw new GeminiFailure(400, `Requête refusée : ${message || code || "paramètres invalides"}`);
-    throw new GeminiFailure(502, `Erreur du service (${res.status}).`);
+    // 503 « service_unavailable » : le modèle est saturé chez Google (« high demand »), souvent pour quelques minutes
+    if (res.status === 503) throw new GeminiFailure(503, `Le modèle ${model} est saturé chez Google, réessayez dans un instant.`, true);
+    throw new GeminiFailure(502, `Erreur du service (${res.status}).`, res.status >= 500);
   }
   if (data?.status === "incomplete") throw new GeminiFailure(502, incomplete);
   if (data?.status !== "completed") {
@@ -292,7 +331,7 @@ async function askGemini({ imageBase64, text, schema, thinking, maxTokens, timeo
     .map((c) => c.text)
     .join("");
   try {
-    return { json: JSON.parse(out), model: data.model ?? geminiModel() };
+    return { json: JSON.parse(out), model: data.model ?? model };
   } catch {
     throw new GeminiFailure(502, "Réponse non exploitable.");
   }
